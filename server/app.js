@@ -1,8 +1,7 @@
 import express from 'express'
-import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { store } from './store/index.js'
+import * as store from './store.js'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const isServerless = Boolean(process.env.VERCEL)
@@ -20,8 +19,6 @@ class HttpError extends Error {
 }
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next)
-const uid = () => randomUUID()
-const now = () => new Date().toISOString()
 
 function str(value, { field, max = 200 }) {
   const s = String(value ?? '').trim()
@@ -37,7 +34,13 @@ function money(value) {
   return n
 }
 
-/** Lọc người tham gia: bỏ id không tồn tại, bỏ trùng. */
+const roundUnitOf = (value) => {
+  const unit = Number(value)
+  if (![1, 1000, 10000].includes(unit)) throw new HttpError(400, 'Mức làm tròn không hợp lệ')
+  return unit
+}
+
+/** Lọc người tham gia theo danh sách thành viên thật của chuyến. */
 function cleanMembers(trip, ids) {
   if (!Array.isArray(ids)) throw new HttpError(400, 'Danh sách người tham gia không hợp lệ')
   const valid = new Set(trip.people.map((p) => p.id))
@@ -48,39 +51,17 @@ function cleanMembers(trip, ids) {
 
 const payerOf = (trip, id) => (id && trip.people.some((p) => p.id === id) ? id : '')
 
-const touch = (trip) => {
-  trip.updatedAt = now()
-  return trip
-}
-
-function newTrip(name) {
-  return {
-    id: uid(),
-    name,
-    createdAt: now(),
-    updatedAt: now(),
-    roundUnit: 1000,
-    people: [],
-    expenses: [],
-  }
-}
-
-/** Bản rút gọn cho danh sách chuyến (không kèm toàn bộ chi tiêu). */
-const summarize = (t) => ({
-  id: t.id,
-  name: t.name,
-  createdAt: t.createdAt,
-  updatedAt: t.updatedAt,
-  peopleCount: t.people?.length || 0,
-  expenseCount: t.expenses?.length || 0,
-  total: (t.expenses || []).reduce((s, e) => s + e.amount, 0),
-})
-
-/** Sửa một chuyến rồi trả về bản mới; 404 nếu không tìm thấy. */
-async function editTrip(id, fn) {
-  const trip = await store.mutateTrip(id, (t) => touch(fn(t) || t))
+/** Lấy chuyến đi, 404 nếu không có. */
+async function requireTrip(id) {
+  const trip = await store.getTrip(id)
   if (!trip) throw new HttpError(404, 'Không tìm thấy chuyến đi')
   return trip
+}
+
+/** Kết quả từ store: null nghĩa là bản ghi không tồn tại. */
+function ok(result, message) {
+  if (!result) throw new HttpError(404, message)
+  return result
 }
 
 /* ------------------------------- trips ------------------------------- */
@@ -88,65 +69,51 @@ async function editTrip(id, fn) {
 app.get(
   '/api/health',
   wrap(async (req, res) => {
-    res.json({ ok: true, storage: store.label })
+    res.json({ ok: store.isConfigured, storage: store.storeLabel })
   })
 )
 
 app.get(
   '/api/trips',
   wrap(async (req, res) => {
-    const trips = await store.listTrips()
-    res.json({
-      trips: trips
-        .map(summarize)
-        .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))),
-      storage: store.label,
-    })
+    res.json({ trips: await store.listTrips(), storage: store.storeLabel })
   })
 )
 
 app.post(
   '/api/trips',
   wrap(async (req, res) => {
-    const trip = await store.createTrip(newTrip(str(req.body?.name || 'Chuyến đi mới', { field: 'tên chuyến' })))
+    const trip = await store.createTrip(str(req.body?.name || 'Chuyến đi mới', { field: 'tên chuyến' }))
     res.status(201).json({ trip })
   })
 )
 
-/** Nhập nguyên một chuyến từ dữ liệu cũ trong localStorage hoặc file JSON. */
+/** Nhập nguyên một chuyến từ dữ liệu cũ (localStorage hoặc file JSON xuất ra). */
 app.post(
   '/api/trips/import',
   wrap(async (req, res) => {
     const src = req.body?.trip
     if (!src) throw new HttpError(400, 'Thiếu dữ liệu chuyến đi')
 
-    const trip = newTrip(str(src.name || 'Chuyến đi nhập vào', { field: 'tên chuyến' }))
-    const idMap = new Map()
+    const people = (Array.isArray(src.people) ? src.people : []).map((p) => ({
+      sourceId: p?.id,
+      name: str(p?.name, { field: 'tên thành viên', max: 80 }),
+    }))
 
-    for (const p of Array.isArray(src.people) ? src.people : []) {
-      const person = { id: uid(), name: str(p?.name, { field: 'tên thành viên', max: 80 }) }
-      idMap.set(p?.id, person.id)
-      trip.people.push(person)
-    }
+    const expenses = (Array.isArray(src.expenses) ? src.expenses : []).map((e) => ({
+      title: str(e?.title || 'Khoản chi', { field: 'tên mục chi' }),
+      amount: money(e?.amount),
+      payerSourceId: e?.payerId,
+      participantSourceIds: Array.isArray(e?.participantIds) ? e.participantIds : [],
+    }))
 
-    for (const e of Array.isArray(src.expenses) ? src.expenses : []) {
-      const members = (Array.isArray(e?.participantIds) ? e.participantIds : [])
-        .map((id) => idMap.get(id))
-        .filter(Boolean)
-      if (!members.length) continue
-      trip.expenses.push({
-        id: uid(),
-        title: str(e?.title || 'Khoản chi', { field: 'tên mục chi' }),
-        amount: money(e?.amount),
-        payerId: idMap.get(e?.payerId) || '',
-        participantIds: [...new Set(members)],
-        createdAt: now(),
-      })
-    }
+    const trip = await store.importTrip({
+      name: str(src.name || 'Chuyến đi nhập vào', { field: 'tên chuyến' }),
+      roundUnit: [1, 1000, 10000].includes(Number(src.roundUnit)) ? Number(src.roundUnit) : 1000,
+      people,
+      expenses,
+    })
 
-    if ([1, 1000, 10000].includes(Number(src.roundUnit))) trip.roundUnit = Number(src.roundUnit)
-
-    await store.createTrip(trip)
     res.status(201).json({ trip })
   })
 )
@@ -154,22 +121,17 @@ app.post(
 app.get(
   '/api/trips/:id',
   wrap(async (req, res) => {
-    const trip = await store.getTrip(req.params.id)
-    if (!trip) throw new HttpError(404, 'Không tìm thấy chuyến đi')
-    res.json({ trip })
+    res.json({ trip: await requireTrip(req.params.id) })
   })
 )
 
 app.patch(
   '/api/trips/:id',
   wrap(async (req, res) => {
-    const trip = await editTrip(req.params.id, (t) => {
-      if (req.body?.name !== undefined) t.name = str(req.body.name, { field: 'tên chuyến' })
-      if (req.body?.roundUnit !== undefined) {
-        const unit = Number(req.body.roundUnit)
-        t.roundUnit = [1, 1000, 10000].includes(unit) ? unit : 1
-      }
-    })
+    const changes = {}
+    if (req.body?.name !== undefined) changes.name = str(req.body.name, { field: 'tên chuyến' })
+    if (req.body?.roundUnit !== undefined) changes.roundUnit = roundUnitOf(req.body.roundUnit)
+    const trip = ok(await store.updateTrip(req.params.id, changes), 'Không tìm thấy chuyến đi')
     res.json({ trip })
   })
 )
@@ -177,8 +139,7 @@ app.patch(
 app.delete(
   '/api/trips/:id',
   wrap(async (req, res) => {
-    const ok = await store.deleteTrip(req.params.id)
-    if (!ok) throw new HttpError(404, 'Không tìm thấy chuyến đi')
+    ok(await store.deleteTrip(req.params.id), 'Không tìm thấy chuyến đi')
     res.json({ ok: true })
   })
 )
@@ -188,21 +149,20 @@ app.delete(
 app.post(
   '/api/trips/:id/people',
   wrap(async (req, res) => {
-    const trip = await editTrip(req.params.id, (t) => {
-      t.people.push({ id: uid(), name: str(req.body?.name, { field: 'tên thành viên', max: 80 }) })
-    })
-    res.status(201).json({ trip })
+    await requireTrip(req.params.id)
+    const name = str(req.body?.name, { field: 'tên thành viên', max: 80 })
+    res.status(201).json({ trip: await store.addPerson(req.params.id, name) })
   })
 )
 
 app.patch(
   '/api/trips/:id/people/:personId',
   wrap(async (req, res) => {
-    const trip = await editTrip(req.params.id, (t) => {
-      const person = t.people.find((p) => p.id === req.params.personId)
-      if (!person) throw new HttpError(404, 'Không tìm thấy thành viên')
-      person.name = str(req.body?.name, { field: 'tên thành viên', max: 80 })
-    })
+    const name = str(req.body?.name, { field: 'tên thành viên', max: 80 })
+    const trip = ok(
+      await store.renamePerson(req.params.id, req.params.personId, name),
+      'Không tìm thấy thành viên'
+    )
     res.json({ trip })
   })
 )
@@ -210,18 +170,10 @@ app.patch(
 app.delete(
   '/api/trips/:id/people/:personId',
   wrap(async (req, res) => {
-    const pid = req.params.personId
-    const trip = await editTrip(req.params.id, (t) => {
-      t.people = t.people.filter((p) => p.id !== pid)
-      // Gỡ người đó khỏi mọi khoản chi; khoản nào không còn ai thì bỏ luôn.
-      t.expenses = t.expenses
-        .map((e) => ({
-          ...e,
-          payerId: e.payerId === pid ? '' : e.payerId,
-          participantIds: e.participantIds.filter((x) => x !== pid),
-        }))
-        .filter((e) => e.participantIds.length > 0)
-    })
+    const trip = ok(
+      await store.removePerson(req.params.id, req.params.personId),
+      'Không tìm thấy thành viên'
+    )
     res.json({ trip })
   })
 )
@@ -231,15 +183,12 @@ app.delete(
 app.post(
   '/api/trips/:id/expenses',
   wrap(async (req, res) => {
-    const trip = await editTrip(req.params.id, (t) => {
-      t.expenses.unshift({
-        id: uid(),
-        title: str(req.body?.title, { field: 'tên mục chi' }),
-        amount: money(req.body?.amount),
-        payerId: payerOf(t, req.body?.payerId),
-        participantIds: cleanMembers(t, req.body?.participantIds),
-        createdAt: now(),
-      })
+    const current = await requireTrip(req.params.id)
+    const trip = await store.addExpense(req.params.id, {
+      title: str(req.body?.title, { field: 'tên mục chi' }),
+      amount: money(req.body?.amount),
+      payerId: payerOf(current, req.body?.payerId),
+      participantIds: cleanMembers(current, req.body?.participantIds),
     })
     res.status(201).json({ trip })
   })
@@ -248,15 +197,18 @@ app.post(
 app.patch(
   '/api/trips/:id/expenses/:expenseId',
   wrap(async (req, res) => {
-    const trip = await editTrip(req.params.id, (t) => {
-      const expense = t.expenses.find((e) => e.id === req.params.expenseId)
-      if (!expense) throw new HttpError(404, 'Không tìm thấy khoản chi')
-      const b = req.body || {}
-      if (b.title !== undefined) expense.title = str(b.title, { field: 'tên mục chi' })
-      if (b.amount !== undefined) expense.amount = money(b.amount)
-      if (b.payerId !== undefined) expense.payerId = payerOf(t, b.payerId)
-      if (b.participantIds !== undefined) expense.participantIds = cleanMembers(t, b.participantIds)
-    })
+    const current = await requireTrip(req.params.id)
+    const body = req.body || {}
+    const changes = {}
+    if (body.title !== undefined) changes.title = str(body.title, { field: 'tên mục chi' })
+    if (body.amount !== undefined) changes.amount = money(body.amount)
+    if (body.payerId !== undefined) changes.payerId = payerOf(current, body.payerId)
+    if (body.participantIds !== undefined) changes.participantIds = cleanMembers(current, body.participantIds)
+
+    const trip = ok(
+      await store.updateExpense(req.params.id, req.params.expenseId, changes),
+      'Không tìm thấy khoản chi'
+    )
     res.json({ trip })
   })
 )
@@ -264,9 +216,10 @@ app.patch(
 app.delete(
   '/api/trips/:id/expenses/:expenseId',
   wrap(async (req, res) => {
-    const trip = await editTrip(req.params.id, (t) => {
-      t.expenses = t.expenses.filter((e) => e.id !== req.params.expenseId)
-    })
+    const trip = ok(
+      await store.removeExpense(req.params.id, req.params.expenseId),
+      'Không tìm thấy khoản chi'
+    )
     res.json({ trip })
   })
 )
