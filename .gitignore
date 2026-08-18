@@ -1,0 +1,18 @@
+node_modules
+dist
+.vite
+.vercel
+
+# Dữ liệu thật khi chạy ở máy nhà — không đẩy lên GitHub
+server/db.json
+server/db.json.tmp
+server/*.corrupt-*
+
+# Biến môi trường chứa key — tuyệt đối không commit
+.env
+.env.local
+.env.*.local
+
+*.log
+.DS_Store
+Thumbs.db
