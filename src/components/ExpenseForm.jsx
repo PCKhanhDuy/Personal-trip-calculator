@@ -220,33 +220,46 @@ export default function ExpenseForm({ people, editing, onSubmit, onCancelEdit })
             <div className="space-y-1.5">
               {people.map((p, i) => {
                 const active = form.participantIds.includes(p.id)
+                const value = shareValues[p.id] || 0
                 return (
                   <div
                     key={p.id}
-                    className={`flex items-center gap-2.5 rounded-xl border px-2.5 py-2 transition-colors ${
-                      active ? 'border-line bg-raised' : 'border-line-soft opacity-55'
+                    className={`flex items-center gap-2 rounded-xl border px-2 py-2 transition-colors sm:gap-3 sm:px-2.5 ${
+                      active ? 'border-line bg-raised' : 'border-line-soft opacity-60'
                     }`}
                   >
                     <button
                       type="button"
                       onClick={() => toggle(p.id)}
                       aria-pressed={active}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      title={active ? `Bỏ ${p.name} ra` : `Thêm ${p.name} vào`}
                     >
                       <Avatar name={p.name} index={i} size="sm" muted={!active} />
-                      <span className="truncate text-[0.88rem] font-semibold text-fg">{p.name}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[0.88rem] font-bold text-fg">{p.name}</span>
+                        {active && value > 0 && (
+                          <span className="block text-[0.7rem] tabular-nums text-fg-subtle">
+                            {formatVND(value)}
+                          </span>
+                        )}
+                      </span>
                     </button>
-                    <Input
-                      inputMode="decimal"
-                      value={form.shares[p.id] ?? ''}
-                      onFocus={() => !active && toggle(p.id)}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, shares: { ...f.shares, [p.id]: e.target.value } }))
-                      }
-                      placeholder="0"
-                      aria-label={`Tiền của ${p.name}`}
-                      className="min-h-9 w-28 shrink-0 py-1.5 text-right font-bold tabular-nums"
-                    />
+
+                    {/* Khung cố định: ô nhập bên trong vẫn w-full nên không bành ra ép mất cột tên */}
+                    <div className="w-24 shrink-0 sm:w-28">
+                      <Input
+                        inputMode="decimal"
+                        value={form.shares[p.id] ?? ''}
+                        onFocus={() => !active && toggle(p.id)}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, shares: { ...f.shares, [p.id]: e.target.value } }))
+                        }
+                        placeholder="0"
+                        aria-label={`Tiền của ${p.name}`}
+                        className="min-h-10 py-1.5 text-right font-bold tabular-nums"
+                      />
+                    </div>
                   </div>
                 )
               })}
