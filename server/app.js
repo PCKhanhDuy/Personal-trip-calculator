@@ -51,6 +51,22 @@ function cleanMembers(trip, ids) {
 
 const payerOf = (trip, id) => (id && trip.people.some((p) => p.id === id) ? id : '')
 
+/**
+ * Mọi khoá chính đều là uuid. Chặn sớm những id sai định dạng, nếu không Postgres
+ * sẽ trả về lỗi kiểu dữ liệu thô thay vì một câu 404 tử tế.
+ */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+for (const [param, label] of [
+  ['id', 'chuyến đi'],
+  ['personId', 'thành viên'],
+  ['expenseId', 'khoản chi'],
+]) {
+  app.param(param, (req, res, next, value) =>
+    next(UUID.test(value) ? undefined : new HttpError(404, `Không tìm thấy ${label}`))
+  )
+}
+
 /** Lấy chuyến đi, 404 nếu không có. */
 async function requireTrip(id) {
   const trip = await store.getTrip(id)
