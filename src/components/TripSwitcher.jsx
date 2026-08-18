@@ -30,10 +30,10 @@ export default function TripSwitcher({ trips, currentId, onSelect, onCreate, onD
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-haspopup="listbox"
-        className="flex min-h-11 items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.08]"
+        className="flex min-h-11 items-center gap-2 rounded-xl border border-line bg-raised px-3 text-[0.85rem] font-bold text-fg transition hover:border-fg-subtle"
       >
-        <span className="max-w-[8rem] truncate sm:max-w-[12rem]">{current?.name || 'Chuyến đi'}</span>
-        <ChevronsUpDown size={15} className="shrink-0 text-slate-500" />
+        <span className="max-w-[7rem] truncate sm:max-w-[12rem]">{current?.name || 'Chuyến đi'}</span>
+        <ChevronsUpDown size={15} className="shrink-0 text-fg-subtle" />
       </button>
 
       <AnimatePresence>
@@ -44,7 +44,7 @@ export default function TripSwitcher({ trips, currentId, onSelect, onCreate, onD
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.98 }}
             transition={{ type: 'spring', stiffness: 500, damping: 34 }}
-            className="card-sheen absolute right-0 z-40 mt-2 w-[min(20rem,calc(100vw-2rem))] origin-top-right overflow-hidden rounded-2xl border border-white/10 bg-ink-900/95 backdrop-blur-xl"
+            className="card-shadow absolute right-0 z-40 mt-2 w-[min(20rem,calc(100vw-2rem))] origin-top-right overflow-hidden rounded-2xl border border-line bg-surface"
           >
             <div className="max-h-72 overflow-y-auto p-1.5">
               {trips.map((t) => {
@@ -53,7 +53,7 @@ export default function TripSwitcher({ trips, currentId, onSelect, onCreate, onD
                   <div
                     key={t.id}
                     className={`group flex items-center gap-2 rounded-xl px-2 py-2 transition ${
-                      active ? 'bg-emerald-400/10' : 'hover:bg-white/[0.05]'
+                      active ? 'bg-brand-soft' : 'hover:bg-raised'
                     }`}
                   >
                     <button
@@ -64,13 +64,10 @@ export default function TripSwitcher({ trips, currentId, onSelect, onCreate, onD
                       }}
                       className="flex min-w-0 flex-1 items-center gap-2 text-left"
                     >
-                      <Check
-                        size={15}
-                        className={`shrink-0 ${active ? 'text-emerald-300' : 'text-transparent'}`}
-                      />
+                      <Check size={15} className={`shrink-0 ${active ? 'text-brand' : 'text-transparent'}`} />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-semibold text-white">{t.name}</span>
-                        <span className="block truncate text-[0.7rem] text-slate-500">
+                        <span className="block truncate text-[0.88rem] font-bold text-fg">{t.name}</span>
+                        <span className="block truncate text-[0.75rem] text-fg-subtle">
                           {t.peopleCount} người · {t.expenseCount} khoản · {formatShort(t.total)}
                         </span>
                       </span>
@@ -79,9 +76,9 @@ export default function TripSwitcher({ trips, currentId, onSelect, onCreate, onD
                       type="button"
                       title="Xoá chuyến này"
                       onClick={() => onDelete(t)}
-                      className="shrink-0 rounded-lg p-1.5 text-slate-500 opacity-0 transition hover:bg-rose-500/15 hover:text-rose-300 focus:opacity-100 group-hover:opacity-100"
+                      className="shrink-0 rounded-lg p-1.5 text-fg-subtle opacity-0 transition hover:bg-neg/15 hover:text-neg focus:opacity-100 group-hover:opacity-100"
                     >
-                      <Trash2 size={14} />
+                      <Trash2 size={15} />
                     </button>
                   </div>
                 )
@@ -94,10 +91,10 @@ export default function TripSwitcher({ trips, currentId, onSelect, onCreate, onD
                 onCreate()
                 setOpen(false)
               }}
-              className="flex w-full items-center gap-2 border-t border-white/[0.07] px-4 py-3 text-sm font-semibold text-emerald-300 transition hover:bg-emerald-400/10"
+              className="flex w-full items-center gap-2 border-t border-line-soft px-4 py-3 text-[0.85rem] font-bold text-brand transition hover:bg-brand-soft"
             >
-              <Plus size={15} strokeWidth={2.5} />
-              Tạo chuyến đi mới
+              <Plus size={16} strokeWidth={2.5} />
+              Chuyến mới
             </button>
           </motion.div>
         )}

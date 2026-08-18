@@ -47,8 +47,12 @@ export function useTrip() {
         if (result?.trip) applyTrip(result.trip)
         return result
       } catch (err) {
-        setError(err.message)
-        setStatus('offline')
+        // Sai/thiếu mật khẩu không phải mất mạng — để hộp thoại mật khẩu lo
+        const authIssue = err.status === 401 || err.status === 403
+        if (!authIssue) {
+          setError(err.message)
+          setStatus('offline')
+        }
         throw err
       } finally {
         busy.current -= 1

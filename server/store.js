@@ -44,12 +44,22 @@ async function rest(path, { method = 'GET', body, prefer } = {}) {
 
   if (!res.ok) {
     const text = await res.text()
-    if (/relation .* does not exist|PGRST205/i.test(text)) {
+
+    // 42P01 / PGRST205: chưa có bảng. 42703: có bảng nhưng thiếu cột mới thêm.
+    // Cả hai đều do chưa chạy schema.sql, nên nói thẳng việc cần làm.
+    if (/relation .* does not exist|PGRST205|42P01/i.test(text)) {
       throw Object.assign(
-        new Error('Chưa tạo bảng trong Supabase. Mở SQL Editor và chạy nội dung file schema.sql.'),
+        new Error('Database chưa có bảng. Mở Supabase → SQL Editor và chạy file schema.sql.'),
         { status: 503 }
       )
     }
+    if (/42703|column .* does not exist/i.test(text)) {
+      throw Object.assign(
+        new Error('Database thiếu cột mới. Mở Supabase → SQL Editor và chạy lại file schema.sql.'),
+        { status: 503 }
+      )
+    }
+
     throw Object.assign(new Error(`Supabase ${res.status}: ${text}`), { status: 502 })
   }
 
@@ -71,7 +81,7 @@ const eq = (column, value) => `${column}=eq.${encodeURIComponent(value)}`
 const TRIP_FIELDS =
   'id,name,round_unit,created_at,updated_at,' +
   'people(id,name,created_at),' +
-  'expenses(id,title,amount,payer_id,created_at,expense_members(person_id))'
+  'expenses(id,title,amount,payer_id,split_mode,created_at,expense_members(person_id,amount))'
 
 /** Dòng Postgres → object mà phần còn lại của app dùng. */
 function toTrip(row) {
@@ -94,7 +104,13 @@ function toTrip(row) {
         title: e.title,
         amount: Number(e.amount),
         payerId: e.payer_id || '',
+        splitMode: e.split_mode === 'custom' ? 'custom' : 'even',
         participantIds: (e.expense_members || []).map((m) => m.person_id),
+        // Chỉ có khi chia không đều: mỗi người một mức
+        shares:
+          e.split_mode === 'custom'
+            ? Object.fromEntries((e.expense_members || []).map((m) => [m.person_id, Number(m.amount) || 0]))
+            : null,
         createdAt: e.created_at,
       })),
   }
@@ -179,26 +195,35 @@ export async function removePerson(tripId, personId) {
 
 /* -------------------------------- khoản chi --------------------------------- */
 
-export async function addExpense(tripId, { title, amount, payerId, participantIds }) {
+/** Dòng expense_members cho một khoản chi: chia đều thì amount = null. */
+const memberRows = (expenseId, participantIds, splitMode, shares) =>
+  participantIds.map((person_id) => ({
+    expense_id: expenseId,
+    person_id,
+    amount: splitMode === 'custom' ? (shares?.[person_id] ?? 0) : null,
+  }))
+
+export async function addExpense(tripId, { title, amount, payerId, participantIds, splitMode, shares }) {
   const [expense] = await insert('expenses', {
     trip_id: tripId,
     title,
     amount,
     payer_id: payerId || null,
+    split_mode: splitMode,
   })
-  await insert(
-    'expense_members',
-    participantIds.map((person_id) => ({ expense_id: expense.id, person_id }))
-  )
+  await insert('expense_members', memberRows(expense.id, participantIds, splitMode, shares))
   await touch(tripId)
   return getTrip(tripId)
 }
 
-export async function updateExpense(tripId, expenseId, { title, amount, payerId, participantIds }) {
+export async function updateExpense(tripId, expenseId, changes) {
+  const { title, amount, payerId, participantIds, splitMode, shares } = changes
+
   const body = {}
   if (title !== undefined) body.title = title
   if (amount !== undefined) body.amount = amount
   if (payerId !== undefined) body.payer_id = payerId || null
+  if (splitMode !== undefined) body.split_mode = splitMode
 
   const rows = Object.keys(body).length
     ? await patch('expenses', `${eq('id', expenseId)}&${eq('trip_id', tripId)}`, body)
@@ -207,10 +232,7 @@ export async function updateExpense(tripId, expenseId, { title, amount, payerId,
 
   if (participantIds !== undefined) {
     await remove('expense_members', eq('expense_id', expenseId))
-    await insert(
-      'expense_members',
-      participantIds.map((person_id) => ({ expense_id: expenseId, person_id }))
-    )
+    await insert('expense_members', memberRows(expenseId, participantIds, splitMode, shares))
   }
 
   await touch(tripId)

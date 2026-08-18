@@ -1,11 +1,28 @@
 const BASE = '/api'
 
-async function request(path, { method = 'GET', body } = {}) {
+/* Mật khẩu sửa/xoá: giữ trong sessionStorage nên chỉ cần nhập một lần mỗi phiên,
+   đóng tab là quên. Không bao giờ ghi xuống localStorage. */
+const PW_KEY = 'trip.editPassword'
+let editPassword = sessionStorage.getItem(PW_KEY) || ''
+
+export function setEditPassword(value) {
+  editPassword = value || ''
+  if (editPassword) sessionStorage.setItem(PW_KEY, editPassword)
+  else sessionStorage.removeItem(PW_KEY)
+}
+
+export const hasEditPassword = () => Boolean(editPassword)
+
+async function request(path, { method = 'GET', body, password } = {}) {
+  const pw = password !== undefined ? password : editPassword
   let res
   try {
     res = await fetch(`${BASE}${path}`, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      headers: {
+        ...(body ? { 'Content-Type': 'application/json' } : null),
+        ...(pw ? { 'x-edit-password': pw } : null),
+      },
       body: body ? JSON.stringify(body) : undefined,
     })
   } catch {
@@ -24,6 +41,9 @@ async function request(path, { method = 'GET', body } = {}) {
 const enc = encodeURIComponent
 
 export const api = {
+  health: () => request('/health'),
+  checkPassword: (password) => request('/auth', { method: 'POST', password }),
+
   listTrips: () => request('/trips'),
   createTrip: (name) => request('/trips', { method: 'POST', body: { name } }),
   importTrip: (trip) => request('/trips/import', { method: 'POST', body: { trip } }),

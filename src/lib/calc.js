@@ -15,6 +15,15 @@ export function validExpenses(expenses, people) {
     .filter((e) => e.amount > 0 && e.participantIds.length > 0)
 }
 
+/**
+ * Một người phải chịu bao nhiêu trong một khoản chi.
+ * Chia đều thì lấy tổng chia số người; chia riêng thì lấy đúng mức đã nhập.
+ */
+export function shareOf(expense, personId) {
+  if (expense.splitMode === 'custom') return expense.shares?.[personId] ?? 0
+  return expense.participantIds.length ? expense.amount / expense.participantIds.length : 0
+}
+
 /** Trả về { totals, byPerson } — số liệu tổng hợp cho từng người. */
 export function computeBalances(expenses, people) {
   const list = validExpenses(expenses, people)
@@ -24,10 +33,10 @@ export function computeBalances(expenses, people) {
   )
 
   for (const e of list) {
-    const share = e.amount / e.participantIds.length
     for (const id of e.participantIds) {
       const row = byPerson.get(id)
       if (!row) continue
+      const share = shareOf(e, id)
       row.owed += share
       row.items.push({ expenseId: e.id, title: e.title, share })
     }

@@ -23,29 +23,25 @@ export default function PeoplePanel({ people, usageCount, onAdd, onRename, onRem
   }
 
   return (
-    <Card
-      icon={Users}
-      title="Thành viên"
-      subtitle={people.length ? `${people.length} người trong chuyến` : 'Chưa có ai'}
-    >
+    <Card icon={Users} title="Thành viên" subtitle={people.length ? `${people.length} người` : 'Chưa có ai'}>
       <form onSubmit={submit} className="no-print flex gap-2">
         <Input
           icon={UserPlus}
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="Tên thành viên…"
-          aria-label="Tên thành viên"
+          placeholder="Tên người đi cùng"
+          aria-label="Tên người đi cùng"
           maxLength={80}
         />
-        <Button type="submit" disabled={!name.trim()} className="shrink-0 px-3.5" aria-label="Thêm thành viên">
+        <Button type="submit" disabled={!name.trim()} className="shrink-0 px-4">
           Thêm
         </Button>
       </form>
 
       <div className="mt-4">
         {people.length === 0 ? (
-          <Empty icon={Users} title="Chưa có thành viên">
-            Thêm tên từng người trong đoàn. Sau đó mỗi khoản chi sẽ chia đều cho những người bạn chọn.
+          <Empty icon={Users} title="Chưa có ai">
+            Thêm tên từng người trong đoàn để bắt đầu.
           </Empty>
         ) : (
           <ul className="space-y-1.5">
@@ -57,7 +53,7 @@ export default function PeoplePanel({ people, usageCount, onAdd, onRename, onRem
                     key={p.id}
                     layout
                     {...listItemMotion}
-                    className="print-plain group flex items-center gap-3 overflow-hidden rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-2.5 transition-colors hover:border-white/[0.12]"
+                    className="group flex items-center gap-3 overflow-hidden rounded-xl border border-line-soft bg-raised px-3 py-2.5 transition-colors hover:border-line"
                   >
                     <Avatar name={p.name} index={i} />
 
@@ -77,26 +73,26 @@ export default function PeoplePanel({ people, usageCount, onAdd, onRename, onRem
                         <button
                           type="button"
                           onClick={() => commit(p.id)}
-                          className="shrink-0 rounded-lg p-2 text-emerald-300 hover:bg-emerald-400/10"
+                          className="shrink-0 rounded-lg p-2 text-pos hover:bg-pos/12"
                           aria-label="Lưu tên"
                         >
-                          <Check size={16} />
+                          <Check size={17} />
                         </button>
                         <button
                           type="button"
                           onClick={() => setEditingId(null)}
-                          className="shrink-0 rounded-lg p-2 text-slate-400 hover:bg-white/[0.08]"
-                          aria-label="Huỷ"
+                          className="shrink-0 rounded-lg p-2 text-fg-muted hover:bg-surface"
+                          aria-label="Bỏ qua"
                         >
-                          <X size={16} />
+                          <X size={17} />
                         </button>
                       </>
                     ) : (
                       <>
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-semibold text-white">{p.name}</div>
-                          <div className="text-[0.7rem] text-slate-500">
-                            {usageCount[p.id] ? `tham gia ${usageCount[p.id]} khoản chi` : 'chưa có khoản nào'}
+                          <div className="truncate text-[0.92rem] font-semibold text-fg">{p.name}</div>
+                          <div className="text-[0.75rem] text-fg-subtle">
+                            {usageCount[p.id] ? `${usageCount[p.id]} khoản` : 'chưa có khoản nào'}
                           </div>
                         </div>
 
@@ -107,18 +103,18 @@ export default function PeoplePanel({ people, usageCount, onAdd, onRename, onRem
                               setEditingId(p.id)
                               setDraft(p.name)
                             }}
-                            className="rounded-lg p-2 text-slate-400 transition hover:bg-white/[0.08] hover:text-white"
-                            aria-label={`Đổi tên ${p.name}`}
+                            className="rounded-lg p-2 text-fg-muted transition hover:bg-surface hover:text-fg"
+                            aria-label={`Sửa tên ${p.name}`}
                           >
-                            <Pencil size={15} />
+                            <Pencil size={16} />
                           </button>
                           <button
                             type="button"
                             onClick={() => onRemove(p)}
-                            className="rounded-lg p-2 text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-300"
+                            className="rounded-lg p-2 text-fg-muted transition hover:bg-neg/15 hover:text-neg"
                             aria-label={`Xoá ${p.name}`}
                           >
-                            <Trash2 size={15} />
+                            <Trash2 size={16} />
                           </button>
                         </div>
                       </>

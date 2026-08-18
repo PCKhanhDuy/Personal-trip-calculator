@@ -1,4 +1,5 @@
 import express from 'express'
+import { timingSafeEqual } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as store from './store.js'
@@ -52,6 +53,57 @@ function cleanMembers(trip, ids) {
 const payerOf = (trip, id) => (id && trip.people.some((p) => p.id === id) ? id : '')
 
 /**
+ * Đọc một khoản chi từ body.
+ * - Chia đều: lấy tổng tiền người dùng nhập, chia cho số người tham gia.
+ * - Chia riêng: mỗi người một mức, tổng tiền là tổng các mức cộng lại
+ *   (không lấy theo ô tổng, tránh chuyện tổng lệch với các phần).
+ */
+function readExpense(trip, body = {}) {
+  const title = str(body.title, { field: 'tên mục chi' })
+  const participantIds = cleanMembers(trip, body.participantIds)
+  const payerId = payerOf(trip, body.payerId)
+
+  if (body.splitMode !== 'custom') {
+    return { title, payerId, participantIds, splitMode: 'even', shares: null, amount: money(body.amount) }
+  }
+
+  const src = body.shares || {}
+  const shares = {}
+  for (const id of participantIds) {
+    if (src[id] === undefined || src[id] === null || src[id] === '') {
+      throw new HttpError(400, 'Thiếu số tiền của một người trong danh sách chia')
+    }
+    shares[id] = money(src[id])
+  }
+
+  const amount = participantIds.reduce((sum, id) => sum + shares[id], 0)
+  if (amount <= 0) throw new HttpError(400, 'Tổng các mức chia phải lớn hơn 0')
+
+  return { title, payerId, participantIds, splitMode: 'custom', shares, amount }
+}
+
+/* ---------------------- khoá thao tác sửa / xoá ---------------------- */
+
+const EDIT_PASSWORD = (process.env.EDIT_PASSWORD || '').trim()
+export const lockEnabled = Boolean(EDIT_PASSWORD)
+
+/** So sánh trong thời gian hằng định, không để lộ độ dài qua thời gian phản hồi. */
+function samePassword(given) {
+  const a = Buffer.from(given, 'utf8')
+  const b = Buffer.from(EDIT_PASSWORD, 'utf8')
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+/** Chặn các thao tác phá huỷ dữ liệu khi đã đặt EDIT_PASSWORD. */
+function guard(req, res, next) {
+  if (!lockEnabled) return next()
+  const given = req.get('x-edit-password') || ''
+  if (!given) return next(new HttpError(401, 'Cần mật khẩu để làm việc này'))
+  if (!samePassword(given)) return next(new HttpError(403, 'Sai mật khẩu'))
+  next()
+}
+
+/**
  * Mọi khoá chính đều là uuid. Chặn sớm những id sai định dạng, nếu không Postgres
  * sẽ trả về lỗi kiểu dữ liệu thô thay vì một câu 404 tử tế.
  */
@@ -85,9 +137,12 @@ function ok(result, message) {
 app.get(
   '/api/health',
   wrap(async (req, res) => {
-    res.json({ ok: store.isConfigured, storage: store.storeLabel })
+    res.json({ ok: store.isConfigured, storage: store.storeLabel, lock: lockEnabled })
   })
 )
+
+/** Kiểm tra mật khẩu trước khi cho mở khoá ở giao diện. */
+app.post('/api/auth', guard, (req, res) => res.json({ ok: true }))
 
 app.get(
   '/api/trips',
@@ -154,6 +209,7 @@ app.patch(
 
 app.delete(
   '/api/trips/:id',
+  guard,
   wrap(async (req, res) => {
     ok(await store.deleteTrip(req.params.id), 'Không tìm thấy chuyến đi')
     res.json({ ok: true })
@@ -185,6 +241,7 @@ app.patch(
 
 app.delete(
   '/api/trips/:id/people/:personId',
+  guard,
   wrap(async (req, res) => {
     const trip = ok(
       await store.removePerson(req.params.id, req.params.personId),
@@ -200,29 +257,18 @@ app.post(
   '/api/trips/:id/expenses',
   wrap(async (req, res) => {
     const current = await requireTrip(req.params.id)
-    const trip = await store.addExpense(req.params.id, {
-      title: str(req.body?.title, { field: 'tên mục chi' }),
-      amount: money(req.body?.amount),
-      payerId: payerOf(current, req.body?.payerId),
-      participantIds: cleanMembers(current, req.body?.participantIds),
-    })
+    const trip = await store.addExpense(req.params.id, readExpense(current, req.body))
     res.status(201).json({ trip })
   })
 )
 
 app.patch(
   '/api/trips/:id/expenses/:expenseId',
+  guard,
   wrap(async (req, res) => {
     const current = await requireTrip(req.params.id)
-    const body = req.body || {}
-    const changes = {}
-    if (body.title !== undefined) changes.title = str(body.title, { field: 'tên mục chi' })
-    if (body.amount !== undefined) changes.amount = money(body.amount)
-    if (body.payerId !== undefined) changes.payerId = payerOf(current, body.payerId)
-    if (body.participantIds !== undefined) changes.participantIds = cleanMembers(current, body.participantIds)
-
     const trip = ok(
-      await store.updateExpense(req.params.id, req.params.expenseId, changes),
+      await store.updateExpense(req.params.id, req.params.expenseId, readExpense(current, req.body)),
       'Không tìm thấy khoản chi'
     )
     res.json({ trip })
@@ -231,6 +277,7 @@ app.patch(
 
 app.delete(
   '/api/trips/:id/expenses/:expenseId',
+  guard,
   wrap(async (req, res) => {
     const trip = ok(
       await store.removeExpense(req.params.id, req.params.expenseId),
